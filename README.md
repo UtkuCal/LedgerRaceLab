@@ -3,7 +3,7 @@
 Concurrency control benchmark for money transfers using C# and PostgreSQL —
 lost updates, row locking, deadlocks and SERIALIZABLE retries.
 
-> 🚧 Work in progress. See [docs](docs/) for the full project specification.
+> 🚧 Work in progress.
 
 ## Planned
 - Mode 1: Unprotected read-modify-write (reproduces lost updates)
