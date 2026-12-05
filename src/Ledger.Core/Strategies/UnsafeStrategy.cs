@@ -28,8 +28,19 @@ public sealed class UnsafeStrategy(int raceDelayMs = 0) : ITransferStrategy
                 await Task.Delay(raceDelayMs);
             }
 
-            await TransferSql.SetBalanceAsync(conn, tx, transfer.FromId, fromBalance - transfer.Amount);
-            await TransferSql.SetBalanceAsync(conn, tx, transfer.ToId, toBalance + transfer.Amount);
+            long newFromBalance = fromBalance - transfer.Amount;
+            long newToBalance = toBalance + transfer.Amount;
+
+            if (transfer.FromId < transfer.ToId)
+            {
+                await TransferSql.SetBalanceAsync(conn, tx, transfer.FromId, newFromBalance);
+                await TransferSql.SetBalanceAsync(conn, tx, transfer.ToId, newToBalance);
+            }
+            else
+            {
+                await TransferSql.SetBalanceAsync(conn, tx, transfer.ToId, newToBalance);
+                await TransferSql.SetBalanceAsync(conn, tx, transfer.FromId, newFromBalance);
+            }
             await TransferSql.InsertTransferAsync(conn, tx, transfer, Mode);
 
             await tx.CommitAsync();
