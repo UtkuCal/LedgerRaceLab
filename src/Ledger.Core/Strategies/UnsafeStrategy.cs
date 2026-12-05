@@ -1,0 +1,43 @@
+using Npgsql;
+
+namespace Ledger.Core.Strategies;
+
+public sealed class UnsafeStrategy(int raceDelayMs = 0) : ITransferStrategy
+{
+    public int Mode => 1;
+    public string Name => "Korumasız";
+
+    public async Task<TransferResult> ExecuteAsync(NpgsqlDataSource dataSource, Transfer transfer)
+    {
+        try
+        {
+            await using var conn = await dataSource.OpenConnectionAsync();
+            await using var tx = await conn.BeginTransactionAsync();
+
+            long fromBalance = await TransferSql.ReadBalanceAsync(conn, tx, transfer.FromId);
+            long toBalance = await TransferSql.ReadBalanceAsync(conn, tx, transfer.ToId);
+
+            if (fromBalance < transfer.Amount)
+            {
+                await tx.RollbackAsync();
+                return new TransferResult(TransferOutcome.Rejected);
+            }
+
+            if (raceDelayMs > 0)
+            {
+                await Task.Delay(raceDelayMs);
+            }
+
+            await TransferSql.SetBalanceAsync(conn, tx, transfer.FromId, fromBalance - transfer.Amount);
+            await TransferSql.SetBalanceAsync(conn, tx, transfer.ToId, toBalance + transfer.Amount);
+            await TransferSql.InsertTransferAsync(conn, tx, transfer, Mode);
+
+            await tx.CommitAsync();
+            return new TransferResult(TransferOutcome.Committed);
+        }
+        catch (PostgresException ex) when (TransferSql.IsDeadlock(ex))
+        {
+            return new TransferResult(TransferOutcome.Failed, Deadlocks: 1, Error: ex.Message);
+        }
+    }
+}
