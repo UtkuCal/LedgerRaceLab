@@ -47,6 +47,43 @@ try
             return 0;
         }
 
+        case "run":
+        {
+            int mode = int.Parse(GetOption(args, "--mode") ?? throw new ArgumentException("--mode gerekli (1-4)."));
+            Scenario scenario = Scenario.FromName(GetOption(args, "--scenario") ?? "hot");
+            int transferCount = int.Parse(GetOption(args, "--transfers") ?? "20000");
+            int concurrency = int.Parse(GetOption(args, "--concurrency") ?? "32");
+            int seed = int.Parse(GetOption(args, "--seed") ?? "42");
+            int raceDelayMs = int.Parse(GetOption(args, "--race-delay") ?? "0");
+
+            ITransferStrategy strategy = StrategyFactory.Create(mode, raceDelayMs);
+            IReadOnlyList<Transfer> transfers = WorkloadGenerator.Generate(transferCount, scenario.AccountCount, seed);
+
+            await using var dataSource = Database.CreateDataSource();
+            await DbReset.ResetAsync(dataSource, scenario);
+
+            Console.WriteLine(
+                $"Mod {strategy.Mode} ({strategy.Name}) · senaryo: {scenario.Name} · " +
+                $"{transferCount} transfer · eşzamanlılık: {concurrency} · seed: {seed} · gecikme: {raceDelayMs} ms");
+
+            RunResult run = await BenchmarkRunner.RunAsync(
+                dataSource, strategy, transfers, concurrency,
+                done =>
+                {
+                    if (done % 1000 == 0 || done == transferCount)
+                    {
+                        Console.Write($"\r  İlerleme: {done}/{transferCount}");
+                    }
+                });
+            Console.WriteLine();
+
+            VerificationResult verification = await Verifier.VerifyAsync(dataSource, scenario);
+
+            PrintRun(run);
+            PrintVerification(verification);
+            return verification.IsConsistent ? 0 : 2;
+        }
+
         default:
             Console.WriteLine($"Bilinmeyen komut: {args[0]}");
             PrintUsage();
@@ -65,6 +102,24 @@ static string? GetOption(string[] args, string name)
     return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
 }
 
+static void PrintRun(RunResult r)
+{
+    Console.WriteLine();
+    Console.WriteLine($"Başarılı (committed)            : {r.Committed}");
+    Console.WriteLine($"Reddedildi (yetersiz bakiye)    : {r.Rejected}");
+    Console.WriteLine($"Hata (failed)                   : {r.Failed}");
+    Console.WriteLine($"Deadlock                        : {r.Deadlocks}");
+    Console.WriteLine($"Tekrar deneme                   : {r.Retries}");
+    Console.WriteLine($"Süre                            : {r.Elapsed.TotalSeconds:F2} sn");
+    Console.WriteLine($"Throughput                      : {r.ThroughputTps:F0} transfer/sn");
+    Console.WriteLine($"Gecikme p50 / p95 / p99         : {r.P50Ms:F1} / {r.P95Ms:F1} / {r.P99Ms:F1} ms");
+    if (r.FirstError is not null)
+    {
+        Console.WriteLine($"İlk hata                        : {r.FirstError}");
+    }
+    Console.WriteLine();
+}
+
 static void PrintVerification(VerificationResult r)
 {
     Console.WriteLine($"Para farkı (money_drift)        : {r.MoneyDrift}");
@@ -79,4 +134,6 @@ static void PrintUsage()
     Console.WriteLine("  ledger-bench reset    --scenario hot|cold");
     Console.WriteLine("  ledger-bench verify   --scenario hot|cold");
     Console.WriteLine("  ledger-bench workload --scenario hot|cold [--count 10] [--seed 42]");
+    Console.WriteLine("  ledger-bench run      --mode 1 --scenario hot|cold [--transfers 20000]");
+    Console.WriteLine("                        [--concurrency 32] [--seed 42] [--race-delay 0]");
 }
