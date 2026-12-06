@@ -32,5 +32,39 @@ Scenario `hot`: 10 accounts × 100,000 kuruş, 20,000 transfers (seed 42),
   a deadlock storm (all 32 connections waiting on locks). Updating rows in
   ascending id order removes the deadlocks but **not** the lost updates.
 
+### Mode 2 — Pessimistic locking (`SELECT ... FOR UPDATE`)
+
+Same scenario and workload as Mode 1. Both accounts are locked in ascending id order
+before the balances are read.
+
+| Run | Money drift (kuruş) | Accounts not matching ledger | Rejected | Deadlocks | Throughput | p99 |
+|-----|--------------------:|-----------------------------:|---------:|----------:|-----------:|----:|
+| 1 | 0 | 0 | 398 | 0 | 2,236 tx/s | 192.7 ms |
+| 2 | 0 | 0 | 421 | 0 | 2,584 tx/s | 157.9 ms |
+| 3 | 0 | 0 | 415 | 0 | 2,759 tx/s | 142.0 ms |
+
+- Lost updates are gone: the ledger is consistent in **every run**.
+- Throughput is on par with Mode 1. Mode 1 also held row locks during its `UPDATE`s,
+  so here correctness comes almost for free.
+- The number of rejected transfers (insufficient funds) is now stable (~400).
+  In Mode 1 it varied randomly (6–90) because balances were wrong.
+
+#### Deadlock experiment — lock order matters
+
+Same 500 transfers (seed 42, 32 workers), Mode 2 with two different lock orders:
+
+| Lock order | Duration | Committed | Failed | Deadlocks | Throughput | p50 / p99 | Ledger |
+|------------|---------:|----------:|-------:|----------:|-----------:|----------:|--------|
+| Sorted (ascending id) | **0.41 s** | 500 / 500 | 0 | 0 | 1,227 tx/s | 5.0 / 191 ms | consistent |
+| Naive (`from → to`) | **255.7 s** | 155 / 500 | 345 | 330 | 2 tx/s | 15.9 / 40.4 s | consistent |
+
+- Locking in `from → to` order lets A→B and B→A wait on each other. PostgreSQL detects
+  each deadlock after `deadlock_timeout` (1 s) and aborts one transaction.
+- With naive ordering **69 % of the transfers failed** and the system slowed down
+  ~620×. The remaining 15 failures were most likely Npgsql command timeouts (30 s) while waiting
+  on locks.
+- Money stays consistent either way: an aborted transaction is fully rolled back.
+  Deadlocks are an **availability** problem, not a correctness problem.
+
 ## Tech
 C# · .NET 11 · ASP.NET Core · PostgreSQL 17 · Npgsql · Chart.js
