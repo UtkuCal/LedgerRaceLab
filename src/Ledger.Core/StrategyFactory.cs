@@ -4,9 +4,17 @@ namespace Ledger.Core;
 
 public static class StrategyFactory
 {
-    public static ITransferStrategy Create(int mode, int raceDelayMs = 0) => mode switch
+    public static ITransferStrategy Create(int mode, int raceDelayMs = 0, LockOrder lockOrder = LockOrder.Sorted) => mode switch
     {
         1 => new UnsafeStrategy(raceDelayMs),
+        2 => new PessimisticStrategy(lockOrder, raceDelayMs),
         _ => throw new ArgumentException($"Mod {mode} henüz eklenmedi.")
+    };
+
+    public static LockOrder ParseLockOrder(string value) => value switch
+    {
+        "sorted" => LockOrder.Sorted,
+        "naive" => LockOrder.Naive,
+        _ => throw new ArgumentException($"Bilinmeyen kilit sırası: {value}. 'sorted' veya 'naive' kullan.")
     };
 }

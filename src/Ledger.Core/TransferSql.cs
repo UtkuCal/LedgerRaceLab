@@ -22,6 +22,24 @@ public static class TransferSql
         await cmd.ExecuteNonQueryAsync();
     }
 
+    public static async Task<long> LockAndReadBalanceAsync(NpgsqlConnection conn, NpgsqlTransaction tx, int accountId)
+    {
+        await using var cmd = new NpgsqlCommand(
+            "SELECT balance FROM accounts WHERE account_id = @id FOR UPDATE;", conn, tx);
+        cmd.Parameters.AddWithValue("id", accountId);
+        object? result = await cmd.ExecuteScalarAsync();
+        return Convert.ToInt64(result);
+    }
+
+    public static async Task AddToBalanceAsync(NpgsqlConnection conn, NpgsqlTransaction tx, int accountId, long delta)
+    {
+        await using var cmd = new NpgsqlCommand(
+            "UPDATE accounts SET balance = balance + @delta WHERE account_id = @id;", conn, tx);
+        cmd.Parameters.AddWithValue("delta", delta);
+        cmd.Parameters.AddWithValue("id", accountId);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
     public static async Task InsertTransferAsync(NpgsqlConnection conn, NpgsqlTransaction tx, Transfer transfer, int mode)
     {
         await using var cmd = new NpgsqlCommand(
