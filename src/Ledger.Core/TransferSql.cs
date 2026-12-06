@@ -40,6 +40,18 @@ public static class TransferSql
         await cmd.ExecuteNonQueryAsync();
     }
 
+    public static async Task<bool> TryDebitAsync(NpgsqlConnection conn, NpgsqlTransaction tx, int accountId, long amount)
+    {
+        await using var cmd = new NpgsqlCommand(
+            """
+            UPDATE accounts SET balance = balance - @amount
+            WHERE account_id = @id AND balance >= @amount;
+            """, conn, tx);
+        cmd.Parameters.AddWithValue("amount", amount);
+        cmd.Parameters.AddWithValue("id", accountId);
+        return await cmd.ExecuteNonQueryAsync() == 1;
+    }
+
     public static async Task InsertTransferAsync(NpgsqlConnection conn, NpgsqlTransaction tx, Transfer transfer, int mode)
     {
         await using var cmd = new NpgsqlCommand(
