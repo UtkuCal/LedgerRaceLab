@@ -66,5 +66,26 @@ Same 500 transfers (seed 42, 32 workers), Mode 2 with two different lock orders:
 - Money stays consistent either way: an aborted transaction is fully rolled back.
   Deadlocks are an **availability** problem, not a correctness problem.
 
+### Mode 3 — Atomic conditional `UPDATE`
+
+Same scenario and workload. No `SELECT` at all: the balance check and the debit happen
+in a single statement, and the two rows are updated in ascending id order.
+
+```sql
+UPDATE accounts SET balance = balance - @amount
+WHERE account_id = @id AND balance >= @amount;   -- 0 rows → rejected
+```
+
+| Run | Money drift (kuruş) | Accounts not matching ledger | Rejected | Deadlocks | Throughput | p99 |
+|-----|--------------------:|-----------------------------:|---------:|----------:|-----------:|----:|
+| 1 | 0 | 0 | 440 | 0 | 3,175 tx/s | 131.3 ms |
+| 2 | 0 | 0 | 381 | 0 | 3,441 tx/s | 116.5 ms |
+| 3 | 0 | 0 | 430 | 0 | 3,386 tx/s | 125.7 ms |
+
+- Consistent in **every run**, just like Mode 2.
+- **Fastest correct mode so far:** ~30 % higher throughput and lower p99 than Mode 2.
+  Each transfer sends 3 statements instead of 5 (no locking `SELECT`s), so locks are
+  held for a shorter time and transactions wait less.
+
 ## Tech
 C# · .NET 11 · ASP.NET Core · PostgreSQL 17 · Npgsql · Chart.js
