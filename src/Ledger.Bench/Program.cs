@@ -55,8 +55,9 @@ try
             int concurrency = int.Parse(GetOption(args, "--concurrency") ?? "32");
             int seed = int.Parse(GetOption(args, "--seed") ?? "42");
             int raceDelayMs = int.Parse(GetOption(args, "--race-delay") ?? "0");
+            LockOrder lockOrder = StrategyFactory.ParseLockOrder(GetOption(args, "--lock-order") ?? "sorted");
 
-            ITransferStrategy strategy = StrategyFactory.Create(mode, raceDelayMs);
+            ITransferStrategy strategy = StrategyFactory.Create(mode, raceDelayMs, lockOrder);
             IReadOnlyList<Transfer> transfers = WorkloadGenerator.Generate(transferCount, scenario.AccountCount, seed);
 
             await using var dataSource = Database.CreateDataSource();
@@ -134,6 +135,7 @@ static void PrintUsage()
     Console.WriteLine("  ledger-bench reset    --scenario hot|cold");
     Console.WriteLine("  ledger-bench verify   --scenario hot|cold");
     Console.WriteLine("  ledger-bench workload --scenario hot|cold [--count 10] [--seed 42]");
-    Console.WriteLine("  ledger-bench run      --mode 1 --scenario hot|cold [--transfers 20000]");
+    Console.WriteLine("  ledger-bench run      --mode 1|2 --scenario hot|cold [--transfers 20000]");
     Console.WriteLine("                        [--concurrency 32] [--seed 42] [--race-delay 0]");
+    Console.WriteLine("                        [--lock-order sorted|naive]   (yalnızca Mod 2)");
 }
