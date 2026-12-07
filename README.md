@@ -5,6 +5,8 @@ lost updates, row locking, deadlocks and SERIALIZABLE retries.
 
 > 🚧 Work in progress.
 
+All amounts are stored as integers in cents (minor units) to avoid floating-point rounding.
+
 ## Planned
 - Mode 1: Unprotected read-modify-write (reproduces lost updates)
 - Mode 2: Pessimistic locking (`SELECT ... FOR UPDATE`) + deadlock experiment
@@ -16,10 +18,10 @@ lost updates, row locking, deadlocks and SERIALIZABLE retries.
 
 ### Mode 1 — Unprotected read-modify-write
 
-Scenario `hot`: 10 accounts × 100,000 kuruş, 20,000 transfers (seed 42),
+Scenario `hot`: 10 accounts × 100,000 cents, 20,000 transfers (seed 42),
 32 concurrent workers, **no artificial delay** (`--race-delay 0`).
 
-| Run | Money drift (kuruş) | Accounts not matching ledger | Rejected | Throughput | p99 |
+| Run | Money drift (cents) | Accounts not matching ledger | Rejected | Throughput | p99 |
 |-----|--------------------:|-----------------------------:|---------:|-----------:|----:|
 | 1 | +20,343 | 10 / 10 | 48 | 2,076 tx/s | 200.6 ms |
 | 2 | +1,325 | 10 / 10 | 6 | 2,323 tx/s | 177.9 ms |
@@ -37,7 +39,7 @@ Scenario `hot`: 10 accounts × 100,000 kuruş, 20,000 transfers (seed 42),
 Same scenario and workload as Mode 1. Both accounts are locked in ascending id order
 before the balances are read.
 
-| Run | Money drift (kuruş) | Accounts not matching ledger | Rejected | Deadlocks | Throughput | p99 |
+| Run | Money drift (cents) | Accounts not matching ledger | Rejected | Deadlocks | Throughput | p99 |
 |-----|--------------------:|-----------------------------:|---------:|----------:|-----------:|----:|
 | 1 | 0 | 0 | 398 | 0 | 2,236 tx/s | 192.7 ms |
 | 2 | 0 | 0 | 421 | 0 | 2,584 tx/s | 157.9 ms |
@@ -76,7 +78,7 @@ UPDATE accounts SET balance = balance - @amount
 WHERE account_id = @id AND balance >= @amount;   -- 0 rows → rejected
 ```
 
-| Run | Money drift (kuruş) | Accounts not matching ledger | Rejected | Deadlocks | Throughput | p99 |
+| Run | Money drift (cents) | Accounts not matching ledger | Rejected | Deadlocks | Throughput | p99 |
 |-----|--------------------:|-----------------------------:|---------:|----------:|-----------:|----:|
 | 1 | 0 | 0 | 440 | 0 | 3,175 tx/s | 131.3 ms |
 | 2 | 0 | 0 | 381 | 0 | 3,441 tx/s | 116.5 ms |
@@ -94,7 +96,7 @@ difference is that the transaction runs at `ISOLATION LEVEL SERIALIZABLE`. Postg
 aborts conflicting transactions with `40001`, and the transfer is retried up to 5 times
 with a random 1–10 ms back-off.
 
-| Run | Money drift (kuruş) | Accounts not matching ledger | Committed | Failed (gave up) | 40001 errors | Retries | Throughput | p99 |
+| Run | Money drift (cents) | Accounts not matching ledger | Committed | Failed (gave up) | 40001 errors | Retries | Throughput | p99 |
 |-----|--------------------:|-----------------------------:|----------:|-----------------:|-------------:|--------:|-----------:|----:|
 | 1 | 0 | 0 | 15,343 | 4,189 | 44,257 | 40,068 | 1,345 tx/s | 82.7 ms |
 | 2 | 0 | 0 | 15,352 | 4,304 | 44,994 | 40,690 | 1,386 tx/s | 76.5 ms |
