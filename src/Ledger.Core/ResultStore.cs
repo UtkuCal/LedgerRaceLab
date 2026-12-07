@@ -15,6 +15,33 @@ public record ModeSummary(
     double MedianThroughputTps,
     double MedianP99Ms);
 
+public record RunRow(
+    int RunId,
+    string BatchId,
+    string Source,
+    int Mode,
+    string Scenario,
+    int RepeatIndex,
+    int TransferCount,
+    int Concurrency,
+    int Committed,
+    int Rejected,
+    int Failed,
+    int Retries,
+    int Deadlocks,
+    int SerializationFailures,
+    long MoneyDrift,
+    int NegativeAccounts,
+    int LedgerMismatches,
+    double ThroughputTps,
+    double P50Ms,
+    double P95Ms,
+    double P99Ms,
+    string ExecutedAt)
+{
+    public bool IsConsistent => MoneyDrift == 0 && NegativeAccounts == 0 && LedgerMismatches == 0;
+}
+
 public static class ResultStore
 {
     public static async Task SaveAsync(NpgsqlDataSource dataSource, ExperimentResult result, Guid batchId, string source)
@@ -76,7 +103,7 @@ public static class ResultStore
             """
             WITH latest AS (
                 SELECT batch_id FROM benchmark_runs
-                WHERE source = @source
+                WHERE @source = '' OR source = @source
                 ORDER BY run_id DESC
                 LIMIT 1
             )
@@ -118,5 +145,57 @@ public static class ResultStore
         }
 
         return summaries;
+    }
+
+    public static async Task<IReadOnlyList<RunRow>> GetRecentRunsAsync(
+        NpgsqlDataSource dataSource, string scenario = "", int limit = 50)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        await using var cmd = new NpgsqlCommand(
+            """
+            SELECT run_id, batch_id::text, source, mode, scenario, repeat_index,
+                   transfer_count, concurrency, committed, rejected, failed,
+                   retries, deadlocks, serialization_failures,
+                   money_drift, negative_accounts, ledger_mismatches,
+                   throughput_tps, p50_ms, p95_ms, p99_ms,
+                   to_char(executed_at, 'YYYY-MM-DD HH24:MI:SS')
+            FROM benchmark_runs
+            WHERE @scenario = '' OR scenario = @scenario
+            ORDER BY run_id DESC
+            LIMIT @limit;
+            """, conn);
+        cmd.Parameters.AddWithValue("scenario", scenario);
+        cmd.Parameters.AddWithValue("limit", limit);
+
+        var rows = new List<RunRow>();
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            rows.Add(new RunRow(
+                RunId: reader.GetInt32(0),
+                BatchId: reader.GetString(1),
+                Source: reader.GetString(2),
+                Mode: reader.GetInt16(3),
+                Scenario: reader.GetString(4),
+                RepeatIndex: reader.GetInt16(5),
+                TransferCount: reader.GetInt32(6),
+                Concurrency: reader.GetInt32(7),
+                Committed: reader.GetInt32(8),
+                Rejected: reader.GetInt32(9),
+                Failed: reader.GetInt32(10),
+                Retries: reader.GetInt32(11),
+                Deadlocks: reader.GetInt32(12),
+                SerializationFailures: reader.GetInt32(13),
+                MoneyDrift: reader.GetInt64(14),
+                NegativeAccounts: reader.GetInt32(15),
+                LedgerMismatches: reader.GetInt32(16),
+                ThroughputTps: reader.GetDouble(17),
+                P50Ms: reader.GetDouble(18),
+                P95Ms: reader.GetDouble(19),
+                P99Ms: reader.GetDouble(20),
+                ExecutedAt: reader.GetString(21)));
+        }
+
+        return rows;
     }
 }
