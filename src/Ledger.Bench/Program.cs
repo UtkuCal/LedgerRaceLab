@@ -1,3 +1,4 @@
+using System.Globalization;
 using Ledger.Core;
 
 try
@@ -47,42 +48,99 @@ try
             return 0;
         }
 
-        case "run":
+        case "run" when args.Contains("--all"):
         {
-            int mode = int.Parse(GetOption(args, "--mode") ?? throw new ArgumentException("--mode gerekli (1-4)."));
-            Scenario scenario = Scenario.FromName(GetOption(args, "--scenario") ?? "hot");
+            int repeat = int.Parse(GetOption(args, "--repeat") ?? "3");
             int transferCount = int.Parse(GetOption(args, "--transfers") ?? "20000");
             int concurrency = int.Parse(GetOption(args, "--concurrency") ?? "32");
             int seed = int.Parse(GetOption(args, "--seed") ?? "42");
-            int raceDelayMs = int.Parse(GetOption(args, "--race-delay") ?? "0");
-            LockOrder lockOrder = StrategyFactory.ParseLockOrder(GetOption(args, "--lock-order") ?? "sorted");
-
-            ITransferStrategy strategy = StrategyFactory.Create(mode, raceDelayMs, lockOrder);
-            IReadOnlyList<Transfer> transfers = WorkloadGenerator.Generate(transferCount, scenario.AccountCount, seed);
 
             await using var dataSource = Database.CreateDataSource();
-            await DbReset.ResetAsync(dataSource, scenario);
+            Guid batchId = Guid.NewGuid();
 
             Console.WriteLine(
-                $"Mod {strategy.Mode} ({strategy.Name}) · senaryo: {scenario.Name} · " +
-                $"{transferCount} transfer · eşzamanlılık: {concurrency} · seed: {seed} · gecikme: {raceDelayMs} ms");
+                $"Tüm modlar · 2 senaryo · 1 ısınma + {repeat} ölçüm · {transferCount} transfer · " +
+                $"eşzamanlılık: {concurrency} · seed: {seed}");
+            Console.WriteLine($"Batch: {batchId}");
+            Console.WriteLine();
 
-            RunResult run = await BenchmarkRunner.RunAsync(
-                dataSource, strategy, transfers, concurrency,
+            foreach (Scenario scenario in new[] { Scenario.Hot, Scenario.Cold })
+            {
+                for (int mode = 1; mode <= 4; mode++)
+                {
+                    var options = new ExperimentOptions(mode, scenario, transferCount, concurrency, seed);
+
+                    for (int repeatIndex = 0; repeatIndex <= repeat; repeatIndex++)
+                    {
+                        string label = repeatIndex == 0 ? "ısınma" : $"ölçüm {repeatIndex}/{repeat}";
+                        Console.Write($"  [{scenario.Name,-4}] Mod {mode} · {label,-10} ... ");
+
+                        ExperimentResult result = await ExperimentRunner.RunOnceAsync(
+                            dataSource, options, batchId, repeatIndex, "cli");
+
+                        Console.WriteLine(
+                            $"{result.Run.ThroughputTps,6:F0} tx/s · p99 {result.Run.P99Ms,7:F1} ms · " +
+                            $"başarısız {result.Run.Failed,5} · " +
+                            (result.Verification.IsConsistent
+                                ? "TUTARLI"
+                                : $"BOZUK (fark {result.Verification.MoneyDrift})"));
+                    }
+                }
+                Console.WriteLine();
+            }
+
+            Console.WriteLine("Bitti. Özet için: ledger-bench report");
+            return 0;
+        }
+
+        case "run":
+        {
+            int mode = int.Parse(GetOption(args, "--mode") ?? throw new ArgumentException("--mode gerekli (1-4) ya da --all."));
+            var options = new ExperimentOptions(
+                Mode: mode,
+                Scenario: Scenario.FromName(GetOption(args, "--scenario") ?? "hot"),
+                TransferCount: int.Parse(GetOption(args, "--transfers") ?? "20000"),
+                Concurrency: int.Parse(GetOption(args, "--concurrency") ?? "32"),
+                Seed: int.Parse(GetOption(args, "--seed") ?? "42"),
+                RaceDelayMs: int.Parse(GetOption(args, "--race-delay") ?? "0"),
+                LockOrder: StrategyFactory.ParseLockOrder(GetOption(args, "--lock-order") ?? "sorted"));
+
+            await using var dataSource = Database.CreateDataSource();
+
+            Console.WriteLine(
+                $"Mod {options.Mode} · senaryo: {options.Scenario.Name} · {options.TransferCount} transfer · " +
+                $"eşzamanlılık: {options.Concurrency} · seed: {options.Seed} · gecikme: {options.RaceDelayMs} ms");
+
+            ExperimentResult result = await ExperimentRunner.RunOnceAsync(
+                dataSource, options, Guid.NewGuid(), repeatIndex: 1, source: "cli",
                 done =>
                 {
-                    if (done % 1000 == 0 || done == transferCount)
+                    if (done % 1000 == 0 || done == options.TransferCount)
                     {
-                        Console.Write($"\r  İlerleme: {done}/{transferCount}");
+                        Console.Write($"\r  İlerleme: {done}/{options.TransferCount}");
                     }
                 });
             Console.WriteLine();
 
-            VerificationResult verification = await Verifier.VerifyAsync(dataSource, scenario);
+            Console.WriteLine($"Strateji: {result.StrategyName}");
+            PrintRun(result.Run);
+            PrintVerification(result.Verification);
+            return result.Verification.IsConsistent ? 0 : 2;
+        }
 
-            PrintRun(run);
-            PrintVerification(verification);
-            return verification.IsConsistent ? 0 : 2;
+        case "report":
+        {
+            await using var dataSource = Database.CreateDataSource();
+            IReadOnlyList<ModeSummary> summaries = await ResultStore.GetLatestBatchSummaryAsync(dataSource);
+
+            if (summaries.Count == 0)
+            {
+                Console.WriteLine("Kayıtlı sonuç yok. Önce: ledger-bench run --all");
+                return 1;
+            }
+
+            PrintReport(summaries);
+            return 0;
         }
 
         default:
@@ -130,6 +188,33 @@ static void PrintVerification(VerificationResult r)
     Console.WriteLine(r.IsConsistent ? "Sonuç: TUTARLI" : "Sonuç: BOZUK");
 }
 
+static void PrintReport(IReadOnlyList<ModeSummary> summaries)
+{
+    string[] modeNames = ["", "Unprotected", "FOR UPDATE", "Conditional UPDATE", "SERIALIZABLE + retry"];
+    CultureInfo inv = CultureInfo.InvariantCulture;
+
+    Console.WriteLine("Median of the measured runs (warm-up excluded).");
+    Console.WriteLine();
+
+    foreach (var group in summaries.GroupBy(s => s.Scenario))
+    {
+        Console.WriteLine($"### Scenario `{group.Key}`");
+        Console.WriteLine();
+        Console.WriteLine("| Mode | Consistent runs | Median \\|drift\\| (kuruş) | Committed | Failed | Retries | Deadlocks | Throughput (tx/s) | p99 (ms) |");
+        Console.WriteLine("|------|----------------:|----------------------:|----------:|-------:|--------:|----------:|------------------:|---------:|");
+
+        foreach (ModeSummary s in group)
+        {
+            Console.WriteLine(string.Format(inv,
+                "| {0} · {1} | {2} / {3} | {4:N0} | {5:N0} | {6:N0} | {7:N0} | {8:N0} | {9:N0} | {10:F1} |",
+                s.Mode, modeNames[s.Mode], s.ConsistentRuns, s.Runs, s.MedianAbsMoneyDrift,
+                s.MedianCommitted, s.MedianFailed, s.MedianRetries, s.MedianDeadlocks,
+                s.MedianThroughputTps, s.MedianP99Ms));
+        }
+        Console.WriteLine();
+    }
+}
+
 static void PrintUsage()
 {
     Console.WriteLine("Kullanım:");
@@ -139,4 +224,6 @@ static void PrintUsage()
     Console.WriteLine("  ledger-bench run      --mode 1|2|3|4 --scenario hot|cold [--transfers 20000]");
     Console.WriteLine("                        [--concurrency 32] [--seed 42] [--race-delay 0]");
     Console.WriteLine("                        [--lock-order sorted|naive]   (yalnızca Mod 2)");
+    Console.WriteLine("  ledger-bench run      --all [--repeat 3] [--transfers 20000] [--concurrency 32] [--seed 42]");
+    Console.WriteLine("  ledger-bench report");
 }
