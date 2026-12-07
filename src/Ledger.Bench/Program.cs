@@ -110,6 +110,7 @@ static void PrintRun(RunResult r)
     Console.WriteLine($"Reddedildi (yetersiz bakiye)    : {r.Rejected}");
     Console.WriteLine($"Hata (failed)                   : {r.Failed}");
     Console.WriteLine($"Deadlock                        : {r.Deadlocks}");
+    Console.WriteLine($"Serileştirme hatası (40001)     : {r.SerializationFailures}");
     Console.WriteLine($"Tekrar deneme                   : {r.Retries}");
     Console.WriteLine($"Süre                            : {r.Elapsed.TotalSeconds:F2} sn");
     Console.WriteLine($"Throughput                      : {r.ThroughputTps:F0} transfer/sn");
@@ -135,7 +136,7 @@ static void PrintUsage()
     Console.WriteLine("  ledger-bench reset    --scenario hot|cold");
     Console.WriteLine("  ledger-bench verify   --scenario hot|cold");
     Console.WriteLine("  ledger-bench workload --scenario hot|cold [--count 10] [--seed 42]");
-    Console.WriteLine("  ledger-bench run      --mode 1|2|3 --scenario hot|cold [--transfers 20000]");
+    Console.WriteLine("  ledger-bench run      --mode 1|2|3|4 --scenario hot|cold [--transfers 20000]");
     Console.WriteLine("                        [--concurrency 32] [--seed 42] [--race-delay 0]");
     Console.WriteLine("                        [--lock-order sorted|naive]   (yalnızca Mod 2)");
 }

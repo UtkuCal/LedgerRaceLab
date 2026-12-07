@@ -9,6 +9,7 @@ public static class StrategyFactory
         1 => new UnsafeStrategy(raceDelayMs),
         2 => new PessimisticStrategy(lockOrder, raceDelayMs),
         3 => new AtomicStrategy(raceDelayMs),
+        4 => new SerializableStrategy(raceDelayMs),
         _ => throw new ArgumentException($"Mod {mode} henüz eklenmedi.")
     };
 
