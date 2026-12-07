@@ -9,7 +9,7 @@ public static class WorkloadGenerator
     {
         if (accountCount < 2)
         {
-            throw new ArgumentException("Transfer için en az 2 hesap gerekir.", nameof(accountCount));
+            throw new ArgumentException("At least 2 accounts are required for transfers.", nameof(accountCount));
         }
 
         var random = new Random(seed);

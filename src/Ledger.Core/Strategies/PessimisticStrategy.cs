@@ -5,7 +5,7 @@ namespace Ledger.Core.Strategies;
 public sealed class PessimisticStrategy(LockOrder lockOrder = LockOrder.Sorted, int raceDelayMs = 0) : ITransferStrategy
 {
     public int Mode => 2;
-    public string Name => lockOrder == LockOrder.Sorted ? "FOR UPDATE (sıralı)" : "FOR UPDATE (naive)";
+    public string Name => lockOrder == LockOrder.Sorted ? "FOR UPDATE (sorted)" : "FOR UPDATE (naive)";
 
     public async Task<TransferResult> ExecuteAsync(NpgsqlDataSource dataSource, Transfer transfer)
     {

@@ -9,6 +9,6 @@ public record Scenario(string Name, int AccountCount, long InitialBalance)
     {
         "hot"  => Hot,
         "cold" => Cold,
-        _ => throw new ArgumentException($"Bilinmeyen senaryo: {name}. 'hot' veya 'cold' kullan.")
+        _ => throw new ArgumentException($"Unknown scenario: {name}. Use 'hot' or 'cold'.")
     };
 }

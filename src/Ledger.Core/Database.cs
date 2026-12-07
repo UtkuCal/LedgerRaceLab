@@ -11,7 +11,7 @@ public static class Database
         if (string.IsNullOrWhiteSpace(connectionString))
         {
             throw new InvalidOperationException(
-                "LEDGER_DB ortam değişkeni bulunamadı. Örnek: " +
+                "LEDGER_DB environment variable not found. Example: " +
                 "setx LEDGER_DB \"Host=localhost;Port=5432;Database=ledger;Username=postgres;Password=...\"");
         }
 

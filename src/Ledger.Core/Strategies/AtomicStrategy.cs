@@ -5,7 +5,7 @@ namespace Ledger.Core.Strategies;
 public sealed class AtomicStrategy(int raceDelayMs = 0) : ITransferStrategy
 {
     public int Mode => 3;
-    public string Name => "Atomik koşullu UPDATE";
+    public string Name => "Conditional UPDATE";
 
     public async Task<TransferResult> ExecuteAsync(NpgsqlDataSource dataSource, Transfer transfer)
     {

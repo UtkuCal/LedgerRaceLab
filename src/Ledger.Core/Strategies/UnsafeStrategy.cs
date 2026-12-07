@@ -5,7 +5,7 @@ namespace Ledger.Core.Strategies;
 public sealed class UnsafeStrategy(int raceDelayMs = 0) : ITransferStrategy
 {
     public int Mode => 1;
-    public string Name => "Korumasız";
+    public string Name => "Unprotected";
 
     public async Task<TransferResult> ExecuteAsync(NpgsqlDataSource dataSource, Transfer transfer)
     {

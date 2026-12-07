@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Ledger.Core;
 
 try
@@ -19,8 +20,8 @@ try
             await DbReset.ResetAsync(dataSource, scenario);
 
             Console.WriteLine(
-                $"'{scenario.Name}' senaryosu hazır: {scenario.AccountCount} hesap, " +
-                $"her biri {scenario.InitialBalance} kuruş.");
+                $"Scenario '{scenario.Name}' ready: {scenario.AccountCount} accounts, " +
+                $"{scenario.InitialBalance} cents each.");
             return 0;
         }
 
@@ -43,7 +44,7 @@ try
 
             foreach (Transfer t in WorkloadGenerator.Generate(count, scenario.AccountCount, seed))
             {
-                Console.WriteLine($"{t.FromId,6} -> {t.ToId,-6} {t.Amount,6} kuruş");
+                Console.WriteLine($"{t.FromId,6} -> {t.ToId,-6} {t.Amount,6} cents");
             }
             return 0;
         }
@@ -59,8 +60,8 @@ try
             Guid batchId = Guid.NewGuid();
 
             Console.WriteLine(
-                $"Tüm modlar · 2 senaryo · 1 ısınma + {repeat} ölçüm · {transferCount} transfer · " +
-                $"eşzamanlılık: {concurrency} · seed: {seed}");
+                $"All modes · 2 scenarios · 1 warm-up + {repeat} measured runs · {transferCount} transfers · " +
+                $"concurrency: {concurrency} · seed: {seed}");
             Console.WriteLine($"Batch: {batchId}");
             Console.WriteLine();
 
@@ -72,30 +73,30 @@ try
 
                     for (int repeatIndex = 0; repeatIndex <= repeat; repeatIndex++)
                     {
-                        string label = repeatIndex == 0 ? "ısınma" : $"ölçüm {repeatIndex}/{repeat}";
-                        Console.Write($"  [{scenario.Name,-4}] Mod {mode} · {label,-10} ... ");
+                        string label = repeatIndex == 0 ? "warm-up" : $"run {repeatIndex}/{repeat}";
+                        Console.Write($"  [{scenario.Name,-4}] Mode {mode} · {label,-8} ... ");
 
                         ExperimentResult result = await ExperimentRunner.RunOnceAsync(
                             dataSource, options, batchId, repeatIndex, "cli");
 
                         Console.WriteLine(
                             $"{result.Run.ThroughputTps,6:F0} tx/s · p99 {result.Run.P99Ms,7:F1} ms · " +
-                            $"başarısız {result.Run.Failed,5} · " +
+                            $"failed {result.Run.Failed,5} · " +
                             (result.Verification.IsConsistent
-                                ? "TUTARLI"
-                                : $"BOZUK (fark {result.Verification.MoneyDrift})"));
+                                ? "CONSISTENT"
+                                : $"CORRUPTED (drift {result.Verification.MoneyDrift})"));
                     }
                 }
                 Console.WriteLine();
             }
 
-            Console.WriteLine("Bitti. Özet için: ledger-bench report");
+            Console.WriteLine("Done. For a summary: ledger-bench report");
             return 0;
         }
 
         case "run":
         {
-            int mode = int.Parse(GetOption(args, "--mode") ?? throw new ArgumentException("--mode gerekli (1-4) ya da --all."));
+            int mode = int.Parse(GetOption(args, "--mode") ?? throw new ArgumentException("--mode is required (1-4), or use --all."));
             var options = new ExperimentOptions(
                 Mode: mode,
                 Scenario: Scenario.FromName(GetOption(args, "--scenario") ?? "hot"),
@@ -108,8 +109,8 @@ try
             await using var dataSource = Database.CreateDataSource();
 
             Console.WriteLine(
-                $"Mod {options.Mode} · senaryo: {options.Scenario.Name} · {options.TransferCount} transfer · " +
-                $"eşzamanlılık: {options.Concurrency} · seed: {options.Seed} · gecikme: {options.RaceDelayMs} ms");
+                $"Mode {options.Mode} · scenario: {options.Scenario.Name} · {options.TransferCount} transfers · " +
+                $"concurrency: {options.Concurrency} · seed: {options.Seed} · race delay: {options.RaceDelayMs} ms");
 
             ExperimentResult result = await ExperimentRunner.RunOnceAsync(
                 dataSource, options, Guid.NewGuid(), repeatIndex: 1, source: "cli",
@@ -117,12 +118,12 @@ try
                 {
                     if (done % 1000 == 0 || done == options.TransferCount)
                     {
-                        Console.Write($"\r  İlerleme: {done}/{options.TransferCount}");
+                        Console.Write($"\r  Progress: {done}/{options.TransferCount}");
                     }
                 });
             Console.WriteLine();
 
-            Console.WriteLine($"Strateji: {result.StrategyName}");
+            Console.WriteLine($"Strategy: {result.StrategyName}");
             PrintRun(result.Run);
             PrintVerification(result.Verification);
             return result.Verification.IsConsistent ? 0 : 2;
@@ -135,23 +136,34 @@ try
 
             if (summaries.Count == 0)
             {
-                Console.WriteLine("Kayıtlı sonuç yok. Önce: ledger-bench run --all");
+                Console.WriteLine("No saved results. Run first: ledger-bench run --all");
                 return 1;
             }
 
-            PrintReport(summaries);
+            string report = BuildReport(summaries);
+            string? outPath = GetOption(args, "--out");
+
+            if (outPath is null)
+            {
+                Console.Write(report);
+            }
+            else
+            {
+                File.WriteAllText(outPath, report, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                Console.WriteLine($"Report saved: {outPath}");
+            }
             return 0;
         }
 
         default:
-            Console.WriteLine($"Bilinmeyen komut: {args[0]}");
+            Console.WriteLine($"Unknown command: {args[0]}");
             PrintUsage();
             return 1;
     }
 }
 catch (Exception ex)
 {
-    Console.Error.WriteLine($"Hata: {ex.Message}");
+    Console.Error.WriteLine($"Error: {ex.Message}");
     return 1;
 }
 
@@ -164,66 +176,69 @@ static string? GetOption(string[] args, string name)
 static void PrintRun(RunResult r)
 {
     Console.WriteLine();
-    Console.WriteLine($"Başarılı (committed)            : {r.Committed}");
-    Console.WriteLine($"Reddedildi (yetersiz bakiye)    : {r.Rejected}");
-    Console.WriteLine($"Hata (failed)                   : {r.Failed}");
-    Console.WriteLine($"Deadlock                        : {r.Deadlocks}");
-    Console.WriteLine($"Serileştirme hatası (40001)     : {r.SerializationFailures}");
-    Console.WriteLine($"Tekrar deneme                   : {r.Retries}");
-    Console.WriteLine($"Süre                            : {r.Elapsed.TotalSeconds:F2} sn");
-    Console.WriteLine($"Throughput                      : {r.ThroughputTps:F0} transfer/sn");
-    Console.WriteLine($"Gecikme p50 / p95 / p99         : {r.P50Ms:F1} / {r.P95Ms:F1} / {r.P99Ms:F1} ms");
+    Console.WriteLine($"Committed                       : {r.Committed}");
+    Console.WriteLine($"Rejected (insufficient funds)   : {r.Rejected}");
+    Console.WriteLine($"Failed                          : {r.Failed}");
+    Console.WriteLine($"Deadlocks                       : {r.Deadlocks}");
+    Console.WriteLine($"Serialization failures (40001)  : {r.SerializationFailures}");
+    Console.WriteLine($"Retries                         : {r.Retries}");
+    Console.WriteLine($"Duration                        : {r.Elapsed.TotalSeconds:F2} s");
+    Console.WriteLine($"Throughput                      : {r.ThroughputTps:F0} transfers/s");
+    Console.WriteLine($"Latency p50 / p95 / p99         : {r.P50Ms:F1} / {r.P95Ms:F1} / {r.P99Ms:F1} ms");
     if (r.FirstError is not null)
     {
-        Console.WriteLine($"İlk hata                        : {r.FirstError}");
+        Console.WriteLine($"First error                     : {r.FirstError}");
     }
     Console.WriteLine();
 }
 
 static void PrintVerification(VerificationResult r)
 {
-    Console.WriteLine($"Para farkı (money_drift)        : {r.MoneyDrift}");
-    Console.WriteLine($"Eksi bakiyeli hesap             : {r.NegativeAccounts}");
-    Console.WriteLine($"Deftere uymayan hesap           : {r.LedgerMismatches}");
-    Console.WriteLine(r.IsConsistent ? "Sonuç: TUTARLI" : "Sonuç: BOZUK");
+    Console.WriteLine($"Money drift (cents)             : {r.MoneyDrift}");
+    Console.WriteLine($"Negative balances               : {r.NegativeAccounts}");
+    Console.WriteLine($"Accounts not matching ledger    : {r.LedgerMismatches}");
+    Console.WriteLine(r.IsConsistent ? "Result: CONSISTENT" : "Result: CORRUPTED");
 }
 
-static void PrintReport(IReadOnlyList<ModeSummary> summaries)
+static string BuildReport(IReadOnlyList<ModeSummary> summaries)
 {
     string[] modeNames = ["", "Unprotected", "FOR UPDATE", "Conditional UPDATE", "SERIALIZABLE + retry"];
     CultureInfo inv = CultureInfo.InvariantCulture;
+    var sb = new StringBuilder();
 
-    Console.WriteLine("Median of the measured runs (warm-up excluded).");
-    Console.WriteLine();
+    sb.AppendLine("Median of the measured runs (warm-up excluded).");
+    sb.AppendLine();
 
     foreach (var group in summaries.GroupBy(s => s.Scenario))
     {
-        Console.WriteLine($"### Scenario `{group.Key}`");
-        Console.WriteLine();
-        Console.WriteLine("| Mode | Consistent runs | Median \\|drift\\| (kuruş) | Committed | Failed | Retries | Deadlocks | Throughput (tx/s) | p99 (ms) |");
-        Console.WriteLine("|------|----------------:|----------------------:|----------:|-------:|--------:|----------:|------------------:|---------:|");
+        sb.AppendLine($"### Scenario `{group.Key}`");
+        sb.AppendLine();
+        sb.AppendLine("| Mode | Consistent runs | Median \\|drift\\| (cents) | Committed | Failed | Retries | Deadlocks | Throughput (tx/s) | p99 (ms) |");
+        sb.AppendLine("|------|----------------:|----------------------:|----------:|-------:|--------:|----------:|------------------:|---------:|");
 
         foreach (ModeSummary s in group)
         {
-            Console.WriteLine(string.Format(inv,
+            sb.AppendLine(string.Format(inv,
                 "| {0} · {1} | {2} / {3} | {4:N0} | {5:N0} | {6:N0} | {7:N0} | {8:N0} | {9:N0} | {10:F1} |",
                 s.Mode, modeNames[s.Mode], s.ConsistentRuns, s.Runs, s.MedianAbsMoneyDrift,
                 s.MedianCommitted, s.MedianFailed, s.MedianRetries, s.MedianDeadlocks,
                 s.MedianThroughputTps, s.MedianP99Ms));
         }
-        Console.WriteLine();
+        sb.AppendLine();
     }
+
+    return sb.ToString();
 }
 
 static void PrintUsage()
 {
-    Console.WriteLine("Kullanım:");
+    Console.WriteLine("Usage:");
     Console.WriteLine("  ledger-bench reset    --scenario hot|cold");
     Console.WriteLine("  ledger-bench verify   --scenario hot|cold");
     Console.WriteLine("  ledger-bench workload --scenario hot|cold [--count 10] [--seed 42]");
     Console.WriteLine("  ledger-bench run      --mode 1|2|3|4 --scenario hot|cold [--transfers 20000]");
     Console.WriteLine("                        [--concurrency 32] [--seed 42] [--race-delay 0]");
-    Console.WriteLine("                        [--lock-order sorted|naive]   (yalnızca Mod 2)");
+    Console.WriteLine("                        [--lock-order sorted|naive]   (Mode 2 only)");
     Console.WriteLine("  ledger-bench run      --all [--repeat 3] [--transfers 20000] [--concurrency 32] [--seed 42]");
-    Console.WriteLine("  ledger-bench report");
+    Console.WriteLine("  ledger-bench report   [--out results/summary.md]");
 }
