@@ -87,5 +87,26 @@ WHERE account_id = @id AND balance >= @amount;   -- 0 rows → rejected
   Each transfer sends 3 statements instead of 5 (no locking `SELECT`s), so locks are
   held for a shorter time and transactions wait less.
 
+### Mode 4 — `SERIALIZABLE` isolation with retry
+
+**Exactly the same code as Mode 1** (read → compute → write absolute value); the only
+difference is that the transaction runs at `ISOLATION LEVEL SERIALIZABLE`. PostgreSQL
+aborts conflicting transactions with `40001`, and the transfer is retried up to 5 times
+with a random 1–10 ms back-off.
+
+| Run | Money drift (kuruş) | Accounts not matching ledger | Committed | Failed (gave up) | 40001 errors | Retries | Throughput | p99 |
+|-----|--------------------:|-----------------------------:|----------:|-----------------:|-------------:|--------:|-----------:|----:|
+| 1 | 0 | 0 | 15,343 | 4,189 | 44,257 | 40,068 | 1,345 tx/s | 82.7 ms |
+| 2 | 0 | 0 | 15,352 | 4,304 | 44,994 | 40,690 | 1,386 tx/s | 76.5 ms |
+| 3 | 0 | 0 | 11,910 | 7,659 | 59,972 | 52,313 | 1,012 tx/s | 84.9 ms |
+
+- The ledger is consistent in **every run**: the database alone turns the broken Mode 1
+  code into correct code.
+- The price under heavy contention is steep: **2–3 serialization failures per transfer**,
+  and **21–38 % of the transfers still failed** after 5 retries.
+- Lowest throughput of all modes (~1,000–1,400 tx/s).
+- The p99 looks low only because failing transfers give up after 5 attempts;
+  the tail is cut off, not improved.
+
 ## Tech
 C# · .NET 11 · ASP.NET Core · PostgreSQL 17 · Npgsql · Chart.js
