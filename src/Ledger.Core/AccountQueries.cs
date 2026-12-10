@@ -11,6 +11,17 @@ public record AccountSnapshot(int AccountCount, long TotalBalance, long Expected
 
 public static class AccountQueries
 {
+    public static async Task<Scenario> DetectScenarioAsync(NpgsqlDataSource dataSource)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        await using var cmd = new NpgsqlCommand("SELECT COUNT(*) FROM accounts;", conn);
+        long accountCount = Convert.ToInt64(await cmd.ExecuteScalarAsync());
+
+        return Scenario.FromAccountCount(accountCount)
+            ?? throw new InvalidOperationException(
+                $"The accounts table has {accountCount} rows, which matches no scenario. Run 'reset' first.");
+    }
+
     public static async Task<AccountSnapshot> GetSnapshotAsync(NpgsqlDataSource dataSource, int limit = 20)
     {
         await using var conn = await dataSource.OpenConnectionAsync();
@@ -38,7 +49,8 @@ public static class AccountQueries
             }
         }
 
-        long expectedTotal = accountCount * Scenario.Hot.InitialBalance;
+        long initialBalance = Scenario.FromAccountCount(accountCount)?.InitialBalance ?? Scenario.Hot.InitialBalance;
+        long expectedTotal = accountCount * initialBalance;
         return new AccountSnapshot(accountCount, totalBalance, expectedTotal, accounts);
     }
 }

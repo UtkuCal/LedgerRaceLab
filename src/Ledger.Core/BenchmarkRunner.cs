@@ -12,6 +12,7 @@ public record RunResult(
     int SerializationFailures,
     TimeSpan Elapsed,
     double ThroughputTps,
+    double CommittedTps,
     double P50Ms,
     double P95Ms,
     double P99Ms,
@@ -24,7 +25,8 @@ public static class BenchmarkRunner
         ITransferStrategy strategy,
         IReadOnlyList<Transfer> transfers,
         int concurrency,
-        Action<int>? onProgress = null)
+        Action<int>? onProgress = null,
+        CancellationToken cancellationToken = default)
     {
         var results = new TransferResult[transfers.Count];
         var latenciesMs = new double[transfers.Count];
@@ -36,7 +38,7 @@ public static class BenchmarkRunner
         var workers = Enumerable.Range(0, concurrency)
             .Select(_ => Task.Run(async () =>
             {
-                while (true)
+                while (!cancellationToken.IsCancellationRequested)
                 {
                     int i = Interlocked.Increment(ref nextIndex);
                     if (i >= transfers.Count)
@@ -67,10 +69,13 @@ public static class BenchmarkRunner
         await Task.WhenAll(workers);
         TimeSpan elapsed = Stopwatch.GetElapsedTime(start);
 
+        cancellationToken.ThrowIfCancellationRequested();
+
         Array.Sort(latenciesMs);
+        int committed = results.Count(r => r.Outcome == TransferOutcome.Committed);
 
         return new RunResult(
-            Committed: results.Count(r => r.Outcome == TransferOutcome.Committed),
+            Committed: committed,
             Rejected: results.Count(r => r.Outcome == TransferOutcome.Rejected),
             Failed: results.Count(r => r.Outcome == TransferOutcome.Failed),
             Retries: results.Sum(r => r.Retries),
@@ -78,6 +83,7 @@ public static class BenchmarkRunner
             SerializationFailures: results.Sum(r => r.SerializationFailures),
             Elapsed: elapsed,
             ThroughputTps: transfers.Count / elapsed.TotalSeconds,
+            CommittedTps: committed / elapsed.TotalSeconds,
             P50Ms: Percentile(latenciesMs, 50),
             P95Ms: Percentile(latenciesMs, 95),
             P99Ms: Percentile(latenciesMs, 99),

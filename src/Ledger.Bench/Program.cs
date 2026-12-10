@@ -27,9 +27,14 @@ try
 
         case "verify":
         {
-            Scenario scenario = Scenario.FromName(GetOption(args, "--scenario") ?? "hot");
-
             await using var dataSource = Database.CreateDataSource();
+
+            string? scenarioName = GetOption(args, "--scenario");
+            Scenario scenario = scenarioName is null
+                ? await AccountQueries.DetectScenarioAsync(dataSource)
+                : Scenario.FromName(scenarioName);
+
+            Console.WriteLine($"Scenario: {scenario.Name}");
             VerificationResult result = await Verifier.VerifyAsync(dataSource, scenario);
 
             PrintVerification(result);
@@ -80,7 +85,7 @@ try
                             dataSource, options, batchId, repeatIndex, "cli");
 
                         Console.WriteLine(
-                            $"{result.Run.ThroughputTps,6:F0} tx/s · p99 {result.Run.P99Ms,7:F1} ms · " +
+                            $"{result.Run.ThroughputTps,6:F0} tx/s · {result.Run.CommittedTps,6:F0} committed/s · p99 {result.Run.P99Ms,7:F1} ms · " +
                             $"failed {result.Run.Failed,5} · " +
                             (result.Verification.IsConsistent
                                 ? "CONSISTENT"
@@ -184,6 +189,7 @@ static void PrintRun(RunResult r)
     Console.WriteLine($"Retries                         : {r.Retries}");
     Console.WriteLine($"Duration                        : {r.Elapsed.TotalSeconds:F2} s");
     Console.WriteLine($"Throughput                      : {r.ThroughputTps:F0} transfers/s");
+    Console.WriteLine($"Goodput                         : {r.CommittedTps:F0} committed/s");
     Console.WriteLine($"Latency p50 / p95 / p99         : {r.P50Ms:F1} / {r.P95Ms:F1} / {r.P99Ms:F1} ms");
     if (r.FirstError is not null)
     {
@@ -206,23 +212,24 @@ static string BuildReport(IReadOnlyList<ModeSummary> summaries)
     CultureInfo inv = CultureInfo.InvariantCulture;
     var sb = new StringBuilder();
 
-    sb.AppendLine("Median of the measured runs (warm-up excluded).");
+    sb.AppendLine("Median of the measured runs (warm-up excluded). Throughput counts every finished transfer;");
+    sb.AppendLine("committed/s (goodput) counts only the transfers that were committed.");
     sb.AppendLine();
 
     foreach (var group in summaries.GroupBy(s => s.Scenario))
     {
         sb.AppendLine($"### Scenario `{group.Key}`");
         sb.AppendLine();
-        sb.AppendLine("| Mode | Consistent runs | Median \\|drift\\| (cents) | Committed | Failed | Retries | Deadlocks | Throughput (tx/s) | p99 (ms) |");
-        sb.AppendLine("|------|----------------:|----------------------:|----------:|-------:|--------:|----------:|------------------:|---------:|");
+        sb.AppendLine("| Mode | Consistent runs | Median \\|drift\\| (cents) | Committed | Failed | Retries | Deadlocks | Throughput (tx/s) | Committed/s | p99 (ms) |");
+        sb.AppendLine("|------|----------------:|----------------------:|----------:|-------:|--------:|----------:|------------------:|------------:|---------:|");
 
         foreach (ModeSummary s in group)
         {
             sb.AppendLine(string.Format(inv,
-                "| {0} · {1} | {2} / {3} | {4:N0} | {5:N0} | {6:N0} | {7:N0} | {8:N0} | {9:N0} | {10:F1} |",
+                "| {0} · {1} | {2} / {3} | {4:N0} | {5:N0} | {6:N0} | {7:N0} | {8:N0} | {9:N0} | {10:N0} | {11:F1} |",
                 s.Mode, modeNames[s.Mode], s.ConsistentRuns, s.Runs, s.MedianAbsMoneyDrift,
                 s.MedianCommitted, s.MedianFailed, s.MedianRetries, s.MedianDeadlocks,
-                s.MedianThroughputTps, s.MedianP99Ms));
+                s.MedianThroughputTps, s.MedianCommittedTps, s.MedianP99Ms));
         }
         sb.AppendLine();
     }
@@ -234,7 +241,7 @@ static void PrintUsage()
 {
     Console.WriteLine("Usage:");
     Console.WriteLine("  ledger-bench reset    --scenario hot|cold");
-    Console.WriteLine("  ledger-bench verify   --scenario hot|cold");
+    Console.WriteLine("  ledger-bench verify   [--scenario hot|cold]   (detected from the account count if omitted)");
     Console.WriteLine("  ledger-bench workload --scenario hot|cold [--count 10] [--seed 42]");
     Console.WriteLine("  ledger-bench run      --mode 1|2|3|4 --scenario hot|cold [--transfers 20000]");
     Console.WriteLine("                        [--concurrency 32] [--seed 42] [--race-delay 0]");

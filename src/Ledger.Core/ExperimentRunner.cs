@@ -26,7 +26,8 @@ public static class ExperimentRunner
         Guid batchId,
         int repeatIndex,
         string source,
-        Action<int>? onProgress = null)
+        Action<int>? onProgress = null,
+        CancellationToken cancellationToken = default)
     {
         ITransferStrategy strategy = StrategyFactory.Create(options.Mode, options.RaceDelayMs, options.LockOrder);
         IReadOnlyList<Transfer> transfers = WorkloadGenerator.Generate(
@@ -35,7 +36,7 @@ public static class ExperimentRunner
         await DbReset.ResetAsync(dataSource, options.Scenario);
 
         RunResult run = await BenchmarkRunner.RunAsync(
-            dataSource, strategy, transfers, options.Concurrency, onProgress);
+            dataSource, strategy, transfers, options.Concurrency, onProgress, cancellationToken);
 
         VerificationResult verification = await Verifier.VerifyAsync(dataSource, options.Scenario);
 

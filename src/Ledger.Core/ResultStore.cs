@@ -13,6 +13,7 @@ public record ModeSummary(
     double MedianRetries,
     double MedianDeadlocks,
     double MedianThroughputTps,
+    double MedianCommittedTps,
     double MedianP99Ms);
 
 public record RunRow(
@@ -40,6 +41,8 @@ public record RunRow(
     string ExecutedAt)
 {
     public bool IsConsistent => MoneyDrift == 0 && NegativeAccounts == 0 && LedgerMismatches == 0;
+
+    public double CommittedTps => TransferCount > 0 ? Committed * ThroughputTps / TransferCount : 0;
 }
 
 public static class ResultStore
@@ -123,6 +126,7 @@ public static class ResultStore
                 percentile_cont(0.5) WITHIN GROUP (ORDER BY retries),
                 percentile_cont(0.5) WITHIN GROUP (ORDER BY deadlocks),
                 percentile_cont(0.5) WITHIN GROUP (ORDER BY throughput_tps),
+                percentile_cont(0.5) WITHIN GROUP (ORDER BY committed * throughput_tps / transfer_count),
                 percentile_cont(0.5) WITHIN GROUP (ORDER BY p99_ms)
             FROM benchmark_runs
             WHERE batch_id = (SELECT batch_id FROM latest) AND repeat_index > 0
@@ -146,7 +150,8 @@ public static class ResultStore
                 MedianRetries: reader.GetDouble(7),
                 MedianDeadlocks: reader.GetDouble(8),
                 MedianThroughputTps: reader.GetDouble(9),
-                MedianP99Ms: reader.GetDouble(10)));
+                MedianCommittedTps: reader.GetDouble(10),
+                MedianP99Ms: reader.GetDouble(11)));
         }
 
         return summaries;
