@@ -101,10 +101,15 @@ public static class ResultStore
         await using var conn = await dataSource.OpenConnectionAsync();
         await using var cmd = new NpgsqlCommand(
             """
-            WITH latest AS (
-                SELECT batch_id FROM benchmark_runs
+            WITH batches AS (
+                SELECT batch_id, MAX(run_id) AS last_run_id, COUNT(DISTINCT mode) AS mode_count
+                FROM benchmark_runs
                 WHERE @source = '' OR source = @source
-                ORDER BY run_id DESC
+                GROUP BY batch_id
+            ),
+            latest AS (
+                SELECT batch_id FROM batches
+                ORDER BY (mode_count = 4) DESC, last_run_id DESC
                 LIMIT 1
             )
             SELECT
