@@ -1,6 +1,6 @@
 CREATE TABLE accounts (
   account_id INT PRIMARY KEY,
-  balance    BIGINT NOT NULL          -- kuruş cinsinden; bilerek CHECK (balance >= 0) YOK
+  balance    BIGINT NOT NULL          -- in cents; intentionally no CHECK (balance >= 0)
 );
 
 CREATE TABLE transfers (
@@ -14,19 +14,19 @@ CREATE TABLE transfers (
 
 CREATE TABLE benchmark_runs (
   run_id                 SERIAL PRIMARY KEY,
-  batch_id               UUID        NOT NULL,   -- "tümünü çalıştır" grubunu bağlar
+  batch_id               UUID        NOT NULL,   -- groups the runs started together
   source                 VARCHAR(10) NOT NULL,   -- 'web' | 'cli'
   mode                   SMALLINT    NOT NULL,
-  lock_order             VARCHAR(10),            -- yalnızca Mod 2: 'sorted' | 'naive'
+  lock_order             VARCHAR(10),            -- Mode 2 only: 'sorted' | 'naive'
   scenario               VARCHAR(10) NOT NULL,   -- 'hot' | 'cold'
-  repeat_index           SMALLINT    NOT NULL,   -- 0 = ısınma, 1..N
+  repeat_index           SMALLINT    NOT NULL,   -- 0 = warm-up, 1..N = measured
   seed                   INT NOT NULL,
   account_count          INT NOT NULL,
   transfer_count         INT NOT NULL,
   concurrency            INT NOT NULL,
-  committed              INT NOT NULL,           -- başarılı transfer
-  rejected               INT NOT NULL,           -- yetersiz bakiye
-  failed                 INT NOT NULL,           -- tekrar limiti aşıldı / beklenmeyen hata
+  committed              INT NOT NULL,           -- transfers that were committed
+  rejected               INT NOT NULL,           -- insufficient funds
+  failed                 INT NOT NULL,           -- retry limit reached / unexpected error
   retries                INT NOT NULL,
   deadlocks              INT NOT NULL,           -- SQLSTATE 40P01
   serialization_failures INT NOT NULL,           -- SQLSTATE 40001
