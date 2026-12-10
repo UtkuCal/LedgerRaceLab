@@ -8,10 +8,11 @@ four concurrency control strategies. After every run the database is checked for
 correctness (is any money created or destroyed?) and the cost of each strategy is
 measured (throughput, goodput, tail latency, retries, deadlocks).
 
-![Dashboard while Mode 1 is running](docs/screenshots/dashboard-mode1-live.png)
+![Mode 1 corrupts the ledger, Mode 3 keeps it consistent](docs/screenshots/dashboard-demo.gif)
 
-*Mode 1 running on the dashboard: 9,142 of 20,000 transfers done and 257,458 cents have
-already disappeared from a system that should always hold exactly 1,000,000.*
+*Two real runs on the dashboard, replayed at real speed. Mode 1 (unprotected): the total
+that should always be 1,000,000 swings up to 1,260,901 and ends 140,765 cents too high.
+Mode 3 (conditional `UPDATE`): the same workload keeps the total at exactly 1,000,000.*
 
 ## Key findings
 
