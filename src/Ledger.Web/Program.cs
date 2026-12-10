@@ -15,6 +15,9 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 
 var app = builder.Build();
 
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
 app.MapGet("/api/health", async (NpgsqlDataSource dataSource, RunCoordinator coordinator) =>
 {
     try
