@@ -62,19 +62,32 @@ app.MapPost("/api/runs", (RunRequest request, RunCoordinator coordinator) =>
         : Results.Conflict(new { error = "A run is already in progress." });
 });
 
-app.MapGet("/api/runs/live", async (HttpContext context, RunCoordinator coordinator, IOptions<HttpJsonOptions> json) =>
+app.MapPost("/api/runs/cancel", (RunCoordinator coordinator) =>
+    coordinator.TryCancel()
+        ? Results.Accepted("/api/runs/live", new { cancelling = true })
+        : Results.Conflict(new { error = "No run is in progress." }));
+
+app.MapGet("/api/runs/live", async (
+    HttpContext context,
+    RunCoordinator coordinator,
+    IOptions<HttpJsonOptions> json,
+    IHostApplicationLifetime lifetime) =>
 {
     context.Response.Headers.ContentType = "text/event-stream";
     context.Response.Headers.CacheControl = "no-cache";
 
+    using var stopping = CancellationTokenSource.CreateLinkedTokenSource(
+        context.RequestAborted, lifetime.ApplicationStopping);
+    CancellationToken token = stopping.Token;
+
     try
     {
-        while (!context.RequestAborted.IsCancellationRequested)
+        while (!token.IsCancellationRequested)
         {
             string payload = JsonSerializer.Serialize(coordinator.GetStatus(), json.Value.SerializerOptions);
-            await context.Response.WriteAsync($"data: {payload}\n\n", context.RequestAborted);
-            await context.Response.Body.FlushAsync(context.RequestAborted);
-            await Task.Delay(250, context.RequestAborted);
+            await context.Response.WriteAsync($"data: {payload}\n\n", token);
+            await context.Response.Body.FlushAsync(token);
+            await Task.Delay(250, token);
         }
     }
     catch (OperationCanceledException)

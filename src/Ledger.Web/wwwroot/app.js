@@ -107,7 +107,7 @@ async function loadSummary() {
     scales: { y: { type: logarithmic ? 'logarithmic' : 'linear', ticks: { callback: (v) => number.format(v) } } },
   });
 
-  upsertChart('throughputChart', { type: 'bar', data: { labels, datasets: datasets('medianThroughputTps') }, options: barOptions() });
+  upsertChart('throughputChart', { type: 'bar', data: { labels, datasets: datasets('medianCommittedTps') }, options: barOptions() });
   upsertChart('p99Chart', { type: 'bar', data: { labels, datasets: datasets('medianP99Ms') }, options: barOptions() });
   upsertChart('failedChart', { type: 'bar', data: { labels, datasets: datasets('medianFailed') }, options: barOptions() });
   upsertChart('retriesChart', {
@@ -131,6 +131,7 @@ async function loadSummary() {
       <td>${number.format(r.medianCommitted)}</td>
       <td>${number.format(r.medianFailed)}</td>
       <td>${number.format(r.medianThroughputTps)} tx/s</td>
+      <td>${number.format(r.medianCommittedTps)}</td>
       <td>${decimal.format(r.medianP99Ms)} ms</td>
     </tr>`).join('');
 }
@@ -150,6 +151,7 @@ async function loadRuns() {
       <td>${number.format(r.retries)}</td>
       <td>${number.format(r.deadlocks)}</td>
       <td>${number.format(r.throughputTps)} tx/s</td>
+      <td>${number.format(r.committedTps)}</td>
       <td>${decimal.format(r.p99Ms)} ms</td>
       <td>${signed(r.moneyDrift)}</td>
       <td><span class="badge ${r.isConsistent ? 'ok' : 'bad'}">${r.isConsistent ? 'CONSISTENT' : 'CORRUPTED'}</span></td>
@@ -170,6 +172,7 @@ function renderLastResult(r) {
       <span>Retries</span><span>${number.format(r.retries)}</span>
       <span>Deadlocks</span><span>${number.format(r.deadlocks)}</span>
       <span>Throughput</span><span>${number.format(r.throughputTps)} tx/s</span>
+      <span>Goodput</span><span>${number.format(r.committedTps)} committed/s</span>
       <span>p99</span><span>${decimal.format(r.p99Ms)} ms</span>
       <span>Money drift</span><span>${signed(r.moneyDrift)}</span>
     </div>`;
@@ -178,6 +181,7 @@ function renderLastResult(r) {
 function setRunning(running) {
   $('runButton').disabled = running;
   $('resetButton').disabled = running;
+  $('cancelButton').disabled = !running;
 }
 
 function renderLive(status) {
@@ -191,7 +195,7 @@ function renderLive(status) {
   $('liveStep').textContent = status.totalSteps > 0 ? `${status.step} / ${status.totalSteps}` : '–';
   $('liveLabel').textContent = status.running
     ? `Running · Mode ${status.mode} (${MODE_NAMES[status.mode]}) · ${status.scenario} · run ${status.repeatIndex}`
-    : (status.totalSteps > 0 ? 'Finished' : 'Idle');
+    : (status.cancelled ? 'Cancelled · the interrupted run was not saved' : (status.totalSteps > 0 ? 'Finished' : 'Idle'));
 
   $('liveError').hidden = !status.error;
   $('liveError').textContent = status.error ? `Error: ${status.error}` : '';
@@ -240,12 +244,22 @@ $('runForm').addEventListener('submit', async (event) => {
     concurrency: Number($('concurrency').value),
     repeat: Number($('repeat').value),
     raceDelayMs: Number($('raceDelay').value),
-    lockOrder: $('lockOrder').value,
+    lockOrder: mode === '2' ? $('lockOrder').value : 'sorted',
   };
 
   try {
     await postJson('/api/runs', request);
     $('formMessage').textContent = 'Run started.';
+    $('formMessage').className = 'hint';
+  } catch (error) {
+    showError(error);
+  }
+});
+
+$('cancelButton').addEventListener('click', async () => {
+  try {
+    await postJson('/api/runs/cancel', {});
+    $('formMessage').textContent = 'Cancelling…';
     $('formMessage').className = 'hint';
   } catch (error) {
     showError(error);

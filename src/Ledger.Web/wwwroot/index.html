@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LedgerRaceLab</title>
   <link rel="stylesheet" href="styles.css">
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="lib/chart.umd.min.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -39,7 +39,7 @@
           <input id="transfers" type="number" min="1" max="200000" value="20000">
         </label>
         <label>Concurrency
-          <input id="concurrency" type="number" min="1" max="64" value="32">
+          <input id="concurrency" type="number" min="1" max="48" value="32">
         </label>
         <label>Repeat
           <input id="repeat" type="number" min="1" max="10" value="1">
@@ -53,9 +53,10 @@
             <option value="naive">naive (from → to)</option>
           </select>
         </label>
-        <p id="naiveWarning" class="hint warn" hidden>Naive lock order deadlocks heavily. Use a few hundred transfers.</p>
+        <p id="naiveWarning" class="hint warn" hidden>Naive lock order deadlocks heavily. Use a few hundred transfers (limit: 2,000).</p>
         <div class="buttons">
           <button type="submit" id="runButton" class="primary">Run</button>
+          <button type="button" id="cancelButton" disabled>Cancel</button>
           <button type="button" id="resetButton">Reset accounts</button>
         </div>
         <p id="formMessage" class="hint"></p>
@@ -109,16 +110,16 @@
           </select>
         </label>
       </div>
-      <p class="hint">Median of the measured runs in the latest batch that covers all four modes (or the latest batch if none does).</p>
+      <p class="hint">Median of the measured runs in the latest batch that covers all four modes (or the latest batch if none does). Throughput counts every finished transfer; goodput counts only committed ones.</p>
       <div id="summaryEmpty" class="muted" hidden>No results yet.</div>
       <div class="charts">
-        <div><h3>Throughput (transfers/s)</h3><div class="chart-box"><canvas id="throughputChart"></canvas></div></div>
+        <div><h3>Goodput (committed/s)</h3><div class="chart-box"><canvas id="throughputChart"></canvas></div></div>
         <div><h3>p99 latency (ms)</h3><div class="chart-box"><canvas id="p99Chart"></canvas></div></div>
         <div><h3>Failed transfers</h3><div class="chart-box"><canvas id="failedChart"></canvas></div></div>
         <div><h3>Retries / deadlocks</h3><div class="chart-box"><canvas id="retriesChart"></canvas></div></div>
       </div>
       <table class="table" id="summaryTable">
-        <thead><tr><th>Scenario</th><th class="l">Mode</th><th>Consistent runs</th><th>Median |drift| (cents)</th><th>Committed</th><th>Failed</th><th>Throughput</th><th>p99</th></tr></thead>
+        <thead><tr><th>Scenario</th><th class="l">Mode</th><th>Consistent runs</th><th>Median |drift| (cents)</th><th>Committed</th><th>Failed</th><th>Throughput</th><th>Committed/s</th><th>p99</th></tr></thead>
         <tbody></tbody>
       </table>
     </section>
@@ -130,7 +131,7 @@
       </div>
       <div class="table-wrap">
         <table class="table" id="runsTable">
-          <thead><tr><th>#</th><th>Time</th><th class="l">Source</th><th class="l">Scenario</th><th class="l">Mode</th><th>Committed</th><th>Rejected</th><th>Failed</th><th>Retries</th><th>Deadlocks</th><th>Throughput</th><th>p99</th><th>Drift</th><th>Result</th></tr></thead>
+          <thead><tr><th>#</th><th>Time</th><th class="l">Source</th><th class="l">Scenario</th><th class="l">Mode</th><th>Committed</th><th>Rejected</th><th>Failed</th><th>Retries</th><th>Deadlocks</th><th>Throughput</th><th>Committed/s</th><th>p99</th><th>Drift</th><th>Result</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>

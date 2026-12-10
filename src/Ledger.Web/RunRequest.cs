@@ -13,7 +13,8 @@ public record RunRequest(
     int RaceDelayMs = 0,
     string LockOrder = "sorted")
 {
-    public const int MaxConcurrency = 64;
+    public const int MaxConcurrency = 48;
+    public const int MaxNaiveTransfers = 2_000;
 
     public string? Validate()
     {
@@ -44,6 +45,10 @@ public record RunRequest(
         if (RaceDelayMs is < 0 or > 1_000)
         {
             return "RaceDelayMs must be between 0 and 1,000.";
+        }
+        if (LockOrder == "naive" && (All || Mode == 2) && Transfers > MaxNaiveTransfers)
+        {
+            return $"Naive lock order is limited to {MaxNaiveTransfers:N0} transfers because of deadlock waits.";
         }
         return null;
     }

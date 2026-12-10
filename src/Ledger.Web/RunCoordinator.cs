@@ -15,6 +15,7 @@ public record LastRunResult(
     int Deadlocks,
     int SerializationFailures,
     double ThroughputTps,
+    double CommittedTps,
     double P99Ms,
     long MoneyDrift,
     int LedgerMismatches,
@@ -23,7 +24,7 @@ public record LastRunResult(
     public static LastRunResult From(ExperimentResult r) => new(
         r.Options.Mode, r.Options.Scenario.Name, r.StrategyName, r.RepeatIndex,
         r.Run.Committed, r.Run.Rejected, r.Run.Failed, r.Run.Retries, r.Run.Deadlocks,
-        r.Run.SerializationFailures, r.Run.ThroughputTps, r.Run.P99Ms,
+        r.Run.SerializationFailures, r.Run.ThroughputTps, r.Run.CommittedTps, r.Run.P99Ms,
         r.Verification.MoneyDrift, r.Verification.LedgerMismatches, r.Verification.IsConsistent);
 }
 
@@ -39,9 +40,10 @@ public record RunStatus(
     int Total,
     double CurrentTps,
     LastRunResult? LastResult,
+    bool Cancelled,
     string? Error)
 {
-    public static readonly RunStatus Idle = new(false, null, 0, 0, 0, "", 0, 0, 0, 0, null, null);
+    public static readonly RunStatus Idle = new(false, null, 0, 0, 0, "", 0, 0, 0, 0, null, false, null);
 }
 
 public sealed class RunCoordinator(NpgsqlDataSource dataSource, ILogger<RunCoordinator> logger)
@@ -50,6 +52,7 @@ public sealed class RunCoordinator(NpgsqlDataSource dataSource, ILogger<RunCoord
     private volatile RunStatus _status = RunStatus.Idle;
     private int _completed;
     private long _stepStartedTicks;
+    private CancellationTokenSource? _cancellation;
 
     public bool IsRunning => _gate.CurrentCount == 0;
 
@@ -76,8 +79,29 @@ public sealed class RunCoordinator(NpgsqlDataSource dataSource, ILogger<RunCoord
         }
 
         Guid id = batchId;
-        _ = Task.Run(() => ExecuteAsync(request, id));
+        var cancellation = new CancellationTokenSource();
+        _cancellation = cancellation;
+        _ = Task.Run(() => ExecuteAsync(request, id, cancellation));
         return true;
+    }
+
+    public bool TryCancel()
+    {
+        CancellationTokenSource? cancellation = _cancellation;
+        if (cancellation is null || !IsRunning)
+        {
+            return false;
+        }
+
+        try
+        {
+            cancellation.Cancel();
+            return true;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
     }
 
     public async Task<bool> TryResetAsync(Scenario scenario)
@@ -98,8 +122,9 @@ public sealed class RunCoordinator(NpgsqlDataSource dataSource, ILogger<RunCoord
         }
     }
 
-    private async Task ExecuteAsync(RunRequest request, Guid batchId)
+    private async Task ExecuteAsync(RunRequest request, Guid batchId, CancellationTokenSource cancellation)
     {
+        CancellationToken token = cancellation.Token;
         try
         {
             var plan = request.BuildPlan();
@@ -121,16 +146,23 @@ public sealed class RunCoordinator(NpgsqlDataSource dataSource, ILogger<RunCoord
                     Total: options.TransferCount,
                     CurrentTps: 0,
                     LastResult: _status.LastResult,
+                    Cancelled: false,
                     Error: null);
 
                 ExperimentResult result = await ExperimentRunner.RunOnceAsync(
                     dataSource, options, batchId, repeatIndex, "web",
-                    done => Volatile.Write(ref _completed, done));
+                    done => Volatile.Write(ref _completed, done),
+                    token);
 
                 _status = _status with { LastResult = LastRunResult.From(result) };
             }
 
             _status = _status with { Running = false, Completed = _status.Total };
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            logger.LogInformation("Benchmark run {BatchId} cancelled", batchId);
+            _status = _status with { Running = false, Cancelled = true, Completed = Volatile.Read(ref _completed) };
         }
         catch (Exception ex)
         {
@@ -139,6 +171,8 @@ public sealed class RunCoordinator(NpgsqlDataSource dataSource, ILogger<RunCoord
         }
         finally
         {
+            _cancellation = null;
+            cancellation.Dispose();
             _gate.Release();
         }
     }
